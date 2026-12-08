@@ -1,7 +1,7 @@
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
 <html>
 <head>
-    <title>Duino-Coin Mini Miner 5.2</title>
+    <title>Duino-Coin Mini Miner 5.3</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/x-icon" href="/assets/miniminer.ico">
     <link rel="shortcut icon" type="image/x-icon" href="/assets/miniminer.ico">
@@ -175,7 +175,7 @@
 </head>
 <body>
     <h1 class="heading">Duino-Coin</h1>
-    <h2 class="heading">Mini Miner <small>5.2</small></h2>
+    <h2 class="heading">Mini Miner <small>5.3</small></h2>
     <p class="heading">
         A web miner for devices with limited functionality<br>
         <small>(Compliant with HTML4.01, ES3, CSS2 back to 1999!)</small><br>
@@ -1144,6 +1144,8 @@
             }
         }
 
+        var wssRetryAt = 0;
+
         function startWssOrHttp() {
             if (typeof WebSocket === "undefined") {
                 Mine();
@@ -1157,6 +1159,7 @@
             function fallbackHttp() {
                 if (fellBack) return;
                 fellBack = true;
+                wssRetryAt = new Date().getTime() + 180000 + Math.floor(Math.random() * 60000);
                 try { if (ws) ws.close(); } catch (e) {}
                 Mine();
             }
@@ -1208,6 +1211,7 @@
                 }
                 if (!gotJob) setStatus("Mining (WSS)", "success");
                 gotJob = true;
+                wssRetryAt = 0;
                 var last_block_hash = parts[0];
                 var expected_hash = parts[1];
                 var difficulty = parseInt(parts[2], 10);
@@ -1239,7 +1243,7 @@
                             checkInterval = ci;
                             document.getElementById("sharetime").innerHTML = sharetime;
                             document.getElementById("difficulty").innerHTML = difficulty;
-                            ws.send(result + "," + hashrate.toFixed(2) + ",Official Mini Miner 5.2 WSS," + (typeof rigid !== "undefined" ? rigid : "None") + "," + chipId);
+                            ws.send(result + "," + hashrate.toFixed(2) + ",Official Mini Miner 5.3 WSS," + (typeof rigid !== "undefined" ? rigid : "None") + "," + chipId);
                             return;
                         }
                     }
@@ -1359,7 +1363,7 @@
                             "/legacy_job?u=" + encodeURIComponent(username) +
                             "&r=" + result +
                             "&k=" + encodeURIComponent(key) +
-                            "&s=" + encodeURIComponent("Official Mini Miner 5.2 HTTP") +
+                            "&s=" + encodeURIComponent("Official Mini Miner 5.3 HTTP") +
                             "&j=" + expected_hash +
                             "&i=" + ua +
                             "&h=" + hashrate +
@@ -1387,7 +1391,12 @@
                             // Persist state so mining can resume after a page reload
                             saveMinerState();
 
-                            setTimeout(function() { Mine(); }, 500);
+                            if (typeof WebSocket !== "undefined" && wssRetryAt && new Date().getTime() >= wssRetryAt) {
+                                wssRetryAt = 0;
+                                setTimeout(function() { startWssOrHttp(); }, 500);
+                            } else {
+                                setTimeout(function() { Mine(); }, 500);
+                            }
                         });
                     } else {
                         // setTimeout(0) still yields to the event loop, letting
