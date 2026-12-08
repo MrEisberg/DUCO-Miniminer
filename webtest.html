@@ -1,0 +1,1046 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html>
+
+<head>
+    <title>Duino-Coin Mini Miner Test</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script type="text/javascript" src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=Array.prototype.includes%2CNumber.parseFloat%2CNumber.parseInt%2CString.prototype.includes%2CDate.now%2CURLSearchParams%2CURL"></script>
+
+    <style type="text/css">
+        body {
+        background-color: #FFFFCC;
+        text-align: center;
+        color: #330000;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        max-width: 520px;
+        margin: 0 auto;
+        padding: 12px;
+    }
+
+    .heading {
+        margin-top: 0;
+        margin-bottom: 4px;
+    }
+
+    .success {
+        color: #008800;
+        font-weight: bold;
+    }
+
+    .info {
+        color: #0066CC;
+    }
+
+    .error {
+        color: #CC0000;
+        font-weight: bold;
+    }
+
+    table {
+        width: 100%;
+        background-color: #FFFDF0;
+        border: 1px solid #CCBB99;
+    }
+
+    th {
+        background-color: #EFE4C8;
+        padding: 6px 8px;
+    }
+
+    td {
+        padding: 6px 8px;
+    }
+
+    h6 {
+        margin-bottom: 0
+    }
+
+    button {
+        margin-top: 5px;
+        margin-bottom: 10px;
+        background-color: #00CC00;
+        color: #fff;
+        border: none;
+        font-size: 16px;
+        padding: 5px;
+    }
+
+    .duco {
+        color: orange;
+    }
+    </style>
+</head>
+
+<body>
+    <h1 class="heading">Duino-Coin</h1>
+    <h2 class="heading">Mini Miner <small>Compatibility Test</small></h2>
+    <p class="heading">
+        <small class="info">
+            Originally made by
+            <a href="https://piotrowsky.dev" target="_blank">revox</a>
+            <br>
+            further improved by <a href="https://github.com/MrEisberg" target="_blank">Eisberg</a>
+            <br>
+            <a href="miniminer.html">Back to Mini Miner</a>
+        </small>
+    </p>
+</body>
+<script>
+document.write("<h3 class='heading'>Test log</h3>")
+document.write("<span class='success'>JavaScript init successful</span><br>");
+document.write("<span class='info'>Running on " + window.location.href + "</span><br>")
+if (window.location.href.indexOf("https") > -1) document.write("<span class='info'>HTTPS enabled</span><br>");
+else document.write("<span class='info'>HTTPS disabled</span><br>");
+
+if (typeof JSON !== "object") {
+    JSON = {};
+}
+
+(function () {
+    "use strict";
+
+    var rx_one = /^[\],:{}\s]*$/;
+    var rx_two = /\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4})/g;
+    var rx_three = /"[^"\\\n\r]*"|true|false|null|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?/g;
+    var rx_four = /(?:^|:|,)(?:\s*\[)+/g;
+    var rx_escapable = /[\\"\u0000-\u001f\u007f-\u009f\u00ad\u0600-\u0604\u070f\u17b4\u17b5\u200c-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff0-\uffff]/g;
+    var rx_dangerous = /[\u0000\u00ad\u0600-\u0604\u070f\u17b4\u17b5\u200c-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff0-\uffff]/g;
+
+    function f(n) {
+        // Format integers to have at least two digits.
+        return (n < 10)
+            ? "0" + n
+            : n;
+    }
+
+    function this_value() {
+        return this.valueOf();
+    }
+
+    if (typeof Date.prototype.toJSON !== "function") {
+
+        Date.prototype.toJSON = function () {
+
+            return isFinite(this.valueOf())
+                ? (
+                    this.getUTCFullYear()
+                    + "-"
+                    + f(this.getUTCMonth() + 1)
+                    + "-"
+                    + f(this.getUTCDate())
+                    + "T"
+                    + f(this.getUTCHours())
+                    + ":"
+                    + f(this.getUTCMinutes())
+                    + ":"
+                    + f(this.getUTCSeconds())
+                    + "Z"
+                )
+                : null;
+        };
+
+        Boolean.prototype.toJSON = this_value;
+        Number.prototype.toJSON = this_value;
+        String.prototype.toJSON = this_value;
+    }
+
+    var gap;
+    var indent;
+    var meta;
+    var rep;
+
+
+    function quote(string) {
+
+// If the string contains no control characters, no quote characters, and no
+// backslash characters, then we can safely slap some quotes around it.
+// Otherwise we must also replace the offending characters with safe escape
+// sequences.
+
+        rx_escapable.lastIndex = 0;
+        return rx_escapable.test(string)
+            ? "\"" + string.replace(rx_escapable, function (a) {
+                var c = meta[a];
+                return typeof c === "string"
+                    ? c
+                    : "\\u" + ("0000" + a.charCodeAt(0).toString(16)).slice(-4);
+            }) + "\""
+            : "\"" + string + "\"";
+    }
+
+
+    function str(key, holder) {
+
+// Produce a string from holder[key].
+
+        var i;          // The loop counter.
+        var k;          // The member key.
+        var v;          // The member value.
+        var length;
+        var mind = gap;
+        var partial;
+        var value = holder[key];
+
+// If the value has a toJSON method, call it to obtain a replacement value.
+
+        if (
+            value
+            && typeof value === "object"
+            && typeof value.toJSON === "function"
+        ) {
+            value = value.toJSON(key);
+        }
+
+// If we were called with a replacer function, then call the replacer to
+// obtain a replacement value.
+
+        if (typeof rep === "function") {
+            value = rep.call(holder, key, value);
+        }
+
+// What happens next depends on the value's type.
+
+        switch (typeof value) {
+        case "string":
+            return quote(value);
+
+        case "number":
+
+// JSON numbers must be finite. Encode non-finite numbers as null.
+
+            return (isFinite(value))
+                ? String(value)
+                : "null";
+
+        case "boolean":
+        case "null":
+
+// If the value is a boolean or null, convert it to a string. Note:
+// typeof null does not produce "null". The case is included here in
+// the remote chance that this gets fixed someday.
+
+            return String(value);
+
+// If the type is "object", we might be dealing with an object or an array or
+// null.
+
+        case "object":
+
+// Due to a specification blunder in ECMAScript, typeof null is "object",
+// so watch out for that case.
+
+            if (!value) {
+                return "null";
+            }
+
+// Make an array to hold the partial results of stringifying this object value.
+
+            gap += indent;
+            partial = [];
+
+// Is the value an array?
+
+            if (Object.prototype.toString.apply(value) === "[object Array]") {
+
+// The value is an array. Stringify every element. Use null as a placeholder
+// for non-JSON values.
+
+                length = value.length;
+                for (i = 0; i < length; i += 1) {
+                    partial[i] = str(i, value) || "null";
+                }
+
+// Join all of the elements together, separated with commas, and wrap them in
+// brackets.
+
+                v = partial.length === 0
+                    ? "[]"
+                    : gap
+                        ? (
+                            "[\n"
+                            + gap
+                            + partial.join(",\n" + gap)
+                            + "\n"
+                            + mind
+                            + "]"
+                        )
+                        : "[" + partial.join(",") + "]";
+                gap = mind;
+                return v;
+            }
+
+// If the replacer is an array, use it to select the members to be stringified.
+
+            if (rep && typeof rep === "object") {
+                length = rep.length;
+                for (i = 0; i < length; i += 1) {
+                    if (typeof rep[i] === "string") {
+                        k = rep[i];
+                        v = str(k, value);
+                        if (v) {
+                            partial.push(quote(k) + (
+                                (gap)
+                                    ? ": "
+                                    : ":"
+                            ) + v);
+                        }
+                    }
+                }
+            } else {
+
+// Otherwise, iterate through all of the keys in the object.
+
+                for (k in value) {
+                    if (Object.prototype.hasOwnProperty.call(value, k)) {
+                        v = str(k, value);
+                        if (v) {
+                            partial.push(quote(k) + (
+                                (gap)
+                                    ? ": "
+                                    : ":"
+                            ) + v);
+                        }
+                    }
+                }
+            }
+
+// Join all of the member texts together, separated with commas,
+// and wrap them in braces.
+
+            v = partial.length === 0
+                ? "{}"
+                : gap
+                    ? "{\n" + gap + partial.join(",\n" + gap) + "\n" + mind + "}"
+                    : "{" + partial.join(",") + "}";
+            gap = mind;
+            return v;
+        }
+    }
+
+// If the JSON object does not yet have a stringify method, give it one.
+
+    if (typeof JSON.stringify !== "function") {
+        meta = {    // table of character substitutions
+            "\b": "\\b",
+            "\t": "\\t",
+            "\n": "\\n",
+            "\f": "\\f",
+            "\r": "\\r",
+            "\"": "\\\"",
+            "\\": "\\\\"
+        };
+        JSON.stringify = function (value, replacer, space) {
+
+// The stringify method takes a value and an optional replacer, and an optional
+// space parameter, and returns a JSON text. The replacer can be a function
+// that can replace values, or an array of strings that will select the keys.
+// A default replacer method can be provided. Use of the space parameter can
+// produce text that is more easily readable.
+
+            var i;
+            gap = "";
+            indent = "";
+
+// If the space parameter is a number, make an indent string containing that
+// many spaces.
+
+            if (typeof space === "number") {
+                for (i = 0; i < space; i += 1) {
+                    indent += " ";
+                }
+
+// If the space parameter is a string, it will be used as the indent string.
+
+            } else if (typeof space === "string") {
+                indent = space;
+            }
+
+// If there is a replacer, it must be a function or an array.
+// Otherwise, throw an error.
+
+            rep = replacer;
+            if (replacer && typeof replacer !== "function" && (
+                typeof replacer !== "object"
+                || typeof replacer.length !== "number"
+            )) {
+                throw new Error("JSON.stringify");
+            }
+
+// Make a fake root object containing our value under the key of "".
+// Return the result of stringifying the value.
+
+            return str("", {"": value});
+        };
+    }
+
+
+// If the JSON object does not yet have a parse method, give it one.
+
+    if (typeof JSON.parse !== "function") {
+        JSON.parse = function (text, reviver) {
+
+// The parse method takes a text and an optional reviver function, and returns
+// a JavaScript value if the text is a valid JSON text.
+
+            var j;
+
+            function walk(holder, key) {
+
+// The walk method is used to recursively walk the resulting structure so
+// that modifications can be made.
+
+                var k;
+                var v;
+                var value = holder[key];
+                if (value && typeof value === "object") {
+                    for (k in value) {
+                        if (Object.prototype.hasOwnProperty.call(value, k)) {
+                            v = walk(value, k);
+                            if (v !== undefined) {
+                                value[k] = v;
+                            } else {
+                                delete value[k];
+                            }
+                        }
+                    }
+                }
+                return reviver.call(holder, key, value);
+            }
+
+
+// Parsing happens in four stages. In the first stage, we replace certain
+// Unicode characters with escape sequences. JavaScript handles many characters
+// incorrectly, either silently deleting them, or treating them as line endings.
+
+            text = String(text);
+            rx_dangerous.lastIndex = 0;
+            if (rx_dangerous.test(text)) {
+                text = text.replace(rx_dangerous, function (a) {
+                    return (
+                        "\\u"
+                        + ("0000" + a.charCodeAt(0).toString(16)).slice(-4)
+                    );
+                });
+            }
+
+// In the second stage, we run the text against regular expressions that look
+// for non-JSON patterns. We are especially concerned with "()" and "new"
+// because they can cause invocation, and "=" because it can cause mutation.
+// But just to be safe, we want to reject all unexpected forms.
+
+// We split the second stage into 4 regexp operations in order to work around
+// crippling inefficiencies in IE's and Safari's regexp engines. First we
+// replace the JSON backslash pairs with "@" (a non-JSON character). Second, we
+// replace all simple value tokens with "]" characters. Third, we delete all
+// open brackets that follow a colon or comma or that begin the text. Finally,
+// we look to see that the remaining characters are only whitespace or "]" or
+// "," or ":" or "{" or "}". If that is so, then the text is safe for eval.
+
+            if (
+                rx_one.test(
+                    text
+                        .replace(rx_two, "@")
+                        .replace(rx_three, "]")
+                        .replace(rx_four, "")
+                )
+            ) {
+
+// In the third stage we use the eval function to compile the text into a
+// JavaScript structure. The "{" operator is subject to a syntactic ambiguity
+// in JavaScript: it can begin a block or an object literal. We wrap the text
+// in parens to eliminate the ambiguity.
+
+                j = eval("(" + text + ")");
+
+// In the optional fourth stage, we recursively walk the new structure, passing
+// each name/value pair to a reviver function for possible transformation.
+
+                return (typeof reviver === "function")
+                    ? walk({"": j}, "")
+                    : j;
+            }
+
+// If the text is not JSON parseable, then a SyntaxError is thrown.
+
+            throw new SyntaxError("JSON.parse");
+        };
+    }
+}());
+
+window.sha1 = (function() {
+
+    /*
+     * A JavaScript implementation of the Secure Hash Algorithm, SHA-1, as defined
+     * in FIPS 180-1
+     * Version 2.2 Copyright Paul Johnston 2000 - 2009.
+     * Other contributors: Greg Holt, Andrew Kepert, Ydnar, Lostinet
+     * Distributed under the BSD License
+     * See http://pajhome.org.uk/crypt/md5 for details.
+     */
+
+    // Convert a raw string to a hex string
+    function rawToHex(raw) {
+        var hex = "";
+        var hexChars = "0123456789abcdef";
+        for (var i = 0; i < raw.length; i++) {
+            var c = raw.charCodeAt(i);
+            hex += (
+                hexChars.charAt((c >>> 4) & 0x0f) +
+                hexChars.charAt(c & 0x0f));
+        }
+        return hex;
+    }
+
+    // Calculate the SHA1 of a raw string
+    function sha1Raw(raw) {
+        return binaryToRaw(sha1Binary(rawToBinary(raw), raw.length * 8));
+    }
+
+    /*
+     * Convert an array of big-endian words to a string
+     */
+    function binaryToRaw(bin) {
+        var raw = "";
+        for (var i = 0, il = bin.length * 32; i < il; i += 8) {
+            raw += String.fromCharCode((bin[i >> 5] >>> (24 - i % 32)) & 0xff);
+        }
+        return raw;
+    }
+
+    /*
+     * Calculate the SHA-1 of an array of big-endian words, and a bit length
+     */
+    function sha1Binary(bin, len) {
+        // append padding
+        bin[len >> 5] |= 0x80 << (24 - len % 32);
+        bin[((len + 64 >> 9) << 4) + 15] = len;
+
+        var w = new Array(80);
+        var a = 1732584193;
+        var b = -271733879;
+        var c = -1732584194;
+        var d = 271733878;
+        var e = -1009589776;
+
+        for (var i = 0, il = bin.length; i < il; i += 16) {
+            var _a = a;
+            var _b = b;
+            var _c = c;
+            var _d = d;
+            var _e = e;
+
+            for (var j = 0; j < 80; j++) {
+                if (j < 16) {
+                    w[j] = bin[i + j];
+                } else {
+                    w[j] = _rotateLeft(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1);
+                }
+                var t = _add(_add(_rotateLeft(a, 5), _ft(j, b, c, d)),
+                    _add(_add(e, w[j]), _kt(j)));
+                e = d;
+                d = c;
+                c = _rotateLeft(b, 30);
+                b = a;
+                a = t;
+            }
+
+            a = _add(a, _a);
+            b = _add(b, _b);
+            c = _add(c, _c);
+            d = _add(d, _d);
+            e = _add(e, _e);
+        }
+        return [a, b, c, d, e];
+    }
+
+    // Add integers, wrapping at 2^32. This uses 16-bit operations internally
+    // to work around bugs in some JS interpreters.
+    function _add(x, y) {
+        var lsw = (x & 0xFFFF) + (y & 0xFFFF);
+        var msw = (x >> 16) + (y >> 16) + (lsw >> 16);
+        return (msw << 16) | (lsw & 0xFFFF);
+    }
+
+    /*
+     * Bitwise rotate a 32-bit number to the left.
+     */
+    function _rotateLeft(n, count) {
+        return (n << count) | (n >>> (32 - count));
+    }
+
+    /*
+     * Perform the appropriate triplet combination function for the current
+     * iteration
+     */
+    function _ft(t, b, c, d) {
+        if (t < 20) {
+            return (b & c) | ((~b) & d);
+        } else if (t < 40) {
+            return b ^ c ^ d;
+        } else if (t < 60) {
+            return (b & c) | (b & d) | (c & d);
+        } else {
+            return b ^ c ^ d;
+        }
+    }
+
+    /*
+     * DeterMine the appropriate additive constant for the current iteration
+     */
+    function _kt(t) {
+        if (t < 20) {
+            return 1518500249;
+        } else if (t < 40) {
+            return 1859775393;
+        } else if (t < 60) {
+            return -1894007588;
+        } else {
+            return -899497514;
+        }
+    }
+
+    // Convert a raw string to an array of big-endian words.
+    // Characters >255 have their high-byte silently ignored.
+    function rawToBinary(raw) {
+        var binary = new Array(raw.length >> 2);
+        for (var i = 0, il = binary.length; i < il; i++) {
+            binary[i] = 0;
+        }
+        for (i = 0, il = raw.length * 8; i < il; i += 8) {
+            binary[i >> 5] |= (raw.charCodeAt(i / 8) & 0xFF) << (24 - i % 32);
+        }
+        return binary;
+    }
+
+    // Encode a string as UTF-8.
+    // For efficiency, this assumes the input is valid UTF-16.
+    function stringToRaw(string) {
+        var raw = "",
+            x, y;
+        var i = -1;
+        var il = string.length;
+        while (++i < il) {
+            // decode UTF-16 surrogate pairs
+            x = string.charCodeAt(i);
+            y = i + 1 < il ? string.charCodeAt(i + 1) : 0;
+            if (0xd800 <= x && x <= 0xdbff && 0xdc00 <= y && y <= 0xdfff) {
+                x = 0x10000 + ((x & 0x03ff) << 10) + (y & 0x03ff);
+                ++i;
+            }
+            // encode output as UTF-8
+            if (x <= 0x7f) {
+                raw += String.fromCharCode(x);
+            } else if (x <= 0x7ff) {
+                raw += String.fromCharCode(0xc0 | ((x >>> 6) & 0x1f),
+                    0x80 | (x & 0x3f));
+            } else if (x <= 0xffff) {
+                raw += String.fromCharCode(0xe0 | ((x >>> 12) & 0x0f),
+                    0x80 | ((x >>> 6) & 0x3f),
+                    0x80 | (x & 0x3f));
+            } else if (x <= 0x1fffff) {
+                raw += String.fromCharCode(0xf0 | ((x >>> 18) & 0x07),
+                    0x80 | ((x >>> 12) & 0x3f),
+                    0x80 | ((x >>> 6) & 0x3f),
+                    0x80 | (x & 0x3f));
+            }
+        }
+        return raw;
+    }
+
+    // Calculate the HMAC-SHA1 of a key and some data (raw strings)
+    function hmacRaw(key, data) {
+        var binaryKey = rawToBinary(key);
+        if (binaryKey.length > 16) {
+            binaryKey = sha1Binary(binaryKey, key.length * 8);
+        }
+        var ipad = new Array(16);
+        var opad = new Array(16);
+        for (var i = 0; i < 16; i++) {
+            ipad[i] = binaryKey[i] ^ 0x36363636;
+            opad[i] = binaryKey[i] ^ 0x5c5c5c5c;
+        }
+        var hash = sha1Binary(ipad.concat(rawToBinary(data)), 512 + data.length * 8);
+        return binaryToRaw(sha1Binary(opad.concat(hash), 512 + 160));
+    }
+
+    return {
+        sha1: function(s) {
+            return rawToHex(sha1Raw(stringToRaw(s)));
+        },
+
+        sha1Hex: function(value) {
+            return rawToHex(sha1Raw(this.hexToString(value)));
+        },
+
+        hmac: function(k, d) {
+            return rawToHex(hmacRaw(stringToRaw(k), stringToRaw(d)));
+        },
+
+        hexToString: function(hex) {
+            var str = '';
+            for (var i = 0, il = hex.length; i < il; i += 2) {
+                str += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
+            }
+            return str;
+        },
+    };
+
+})();
+
+function hasXHR() {
+    return !!(window.XMLHttpRequest || window.ActiveXObject);
+}
+
+function getCommFrame() {
+    var frame = document.getElementById("commFrame");
+    if (!frame && document.createElement) {
+        frame = document.createElement("iframe");
+        if (frame) {
+            frame.id = "commFrame";
+            frame.name = "commFrame";
+            frame.width = "0";
+            frame.height = "0";
+            frame.frameBorder = "0";
+            if (frame.style) frame.style.display = "none";
+            if (document.body && document.body.appendChild) {
+                document.body.appendChild(frame);
+            }
+        }
+    }
+    return frame;
+}
+
+function readFrameText(frame) {
+    var doc = frame.contentWindow ? frame.contentWindow.document : frame.contentDocument;
+    if (!doc || !doc.body) { return ""; }
+    if (typeof doc.body.innerText !== "undefined") {
+        return doc.body.innerText;
+    }
+    if (typeof doc.body.textContent !== "undefined") {
+        return doc.body.textContent;
+    }
+    return doc.body.innerHTML.replace(/<[^>]+>/g, "");
+}
+
+function iframeRequest(method, theUrl, callback) {
+    var frame = getCommFrame();
+    var done = false;
+    var pollTimer = null;
+
+    function onComplete() {
+        if (done) { return; }
+        done = true;
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        frame.onload = null;
+        frame.onreadystatechange = null;
+        try {
+            callback(null, readFrameText(frame));
+        } catch (err) {
+            callback(err, null);
+        }
+    }
+
+    frame.onload = onComplete;
+    frame.onreadystatechange = function() {
+        if (frame.readyState === "complete") {
+            onComplete();
+        }
+    };
+
+    pollTimer = setInterval(function() {
+        if (done) { clearInterval(pollTimer); return; }
+        try {
+            var txt = readFrameText(frame);
+            if (txt && txt.indexOf(",") > -1) {
+                onComplete();
+            }
+        } catch (e) {}
+    }, 200);
+
+    if (method === "POST") {
+        var form = document.getElementById("commForm");
+        if (!form) {
+            form = document.createElement("form");
+            form.id = "commForm";
+            form.target = "commFrame";
+            form.method = "POST";
+            form.style.display = "none";
+            document.body.appendChild(form);
+        }
+        form.action = theUrl;
+        form.submit();
+    } else {
+        frame.src = theUrl;
+    }
+}
+
+function xhrRequest(method, theUrl, callback) {
+    try {
+        var xmlHttp = window.XMLHttpRequest ? new XMLHttpRequest() : new ActiveXObject("Microsoft.XMLHTTP");
+        xmlHttp.onreadystatechange = function() {
+            if (xmlHttp.readyState === 4) {
+                if (xmlHttp.status >= 200 && xmlHttp.status < 300) {
+                    callback(null, xmlHttp.responseText, xmlHttp.status);
+                } else {
+                    callback(new Error("HTTP " + xmlHttp.status), null, xmlHttp.status);
+                }
+            }
+        };
+        xmlHttp.open(method, theUrl, true);
+        xmlHttp.send(null);
+    } catch (err) {
+        callback(err, null, 0);
+    }
+}
+
+function httpGet(theUrl, callback) {
+    if (hasXHR()) {
+        xhrRequest("GET", theUrl, callback);
+    } else {
+        iframeRequest("GET", theUrl, callback);
+    }
+}
+
+function getRandomInt(min, max) {
+    min = Math.ceil(min);
+    max = Math.floor(max);
+    return Math.floor(Math.random() * (max - min)) + min;
+}
+
+function roundTo(precision, value) {
+    power_of_ten = 10 * (precision * precision);
+    return Math.round(value * power_of_ten) / power_of_ten;
+}
+
+function getPrefix(value) {
+    value = parseFloat(value);
+    if (value / 1000000 > 0.5)
+        value = roundTo(4, value / 1000000) + " M";
+    else if (value / 1000 > 0.5)
+        value = roundTo(3, value / 1000) + " k";
+    else
+        value = roundTo(2, value) + " ";
+    return value;
+}
+
+function setCookie(name, value, days) {
+    var expires = "";
+    if (days) {
+        var date = new Date();
+        date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
+        expires = "; expires=" + date.toUTCString();
+    }
+    document.cookie = name + "=" + (value || "") + expires + "; path=/";
+}
+
+function getCookie(name) {
+    var nameEQ = name + "=";
+    var ca = document.cookie.split(';');
+    for (var i = 0; i < ca.length; i++) {
+        var c = ca[i];
+        while (c.charAt(0) == ' ') c = c.substring(1, c.length);
+        if (c.indexOf(nameEQ) == 0) return c.substring(nameEQ.length, c.length);
+    }
+    return null;
+}
+
+accepted = 0;
+rejected = 0;
+hashrate = 0;
+sharetime = 0;
+
+try {
+    document.write("<span class='success'>User agent:</span><br>" + navigator.userAgent + "<br>")
+} catch (err) {
+    document.write("<span class='error'>User agent:</span><br>" + err + "<br>")
+}
+
+try {
+    document.write("<span class='success'>SHA1 test:</span><br>" + sha1.sha1("abc") + "<br>")
+} catch (err) {
+    document.write("<span class='error'>SHA1 test:</span><br>" + err + "<br>")
+}
+
+try {
+    if (window.location.href.indexOf("https") > -1) {
+        base_url = "https://server.duinocoin.com";
+    } else if (!hasXHR()) {
+        base_url = "http://server.duinocoin.com/pool";
+        document.write("<span class='info'>No XHR — using Same-Origin iframe fallback</span><br>");
+    } else {
+        base_url = "http://2.56.244.72";
+    }
+    document.write("<span class='success'>URL test:</span><br>" + base_url + "<br>");
+} catch (err) {
+    document.write("<span class='error'>URL test:</span><br>" + err + "<br>");
+}
+
+document.write("<iframe id='commFrame' name='commFrame' width='1' height='1' frameborder='0' style='visibility:hidden;position:absolute;left:-9999px'></iframe>");
+document.write("<p><button type='button' onclick='var el=document.getElementById(\"asyncTestLog\");el.style.display=(el.style.display===\"none\"?\"block\":\"none\");' style='background-color:#330000; font-size:13px; padding:5px 12px'>Show / Hide Raw Log</button></p>");
+document.write("<div id='asyncTestLog' style='display:none; background-color:#FFFDF0; border:1px solid #CCBB99; padding:10px 12px; text-align:left; font-size:12px; margin:10px 0; overflow:auto'></div>");
+document.write("<br><table border='1' cellpadding='4' cellspacing='0' style='margin:0 auto; font-size:12px; border-collapse:collapse; text-align:left'>" +
+    "<tr><th>Feature</th><th>Status</th><th>What to expect</th></tr>" +
+    "<tr><td>JavaScript &amp; SHA-1</td><td id='tbl-sha1' class='success'>OK</td><td>Local hashing works</td></tr>" +
+    "<tr><td>HTTP / Job Fetch</td><td id='tbl-http' class='info'>Testing...</td><td id='tbl-http-exp'>Checking XHR / iframe</td></tr>" +
+    "<tr><td>WebSocket (WSS)</td><td id='tbl-wss' class='info'>Testing...</td><td id='tbl-wss-exp'>Checking wss:// bridge</td></tr>" +
+    "<tr><td><b>Mining Mode</b></td><td id='tbl-mode' class='info'>Checking...</td><td id='tbl-mode-exp'>Determining best mode</td></tr>" +
+    "</table>");
+
+function setCell(id, text, cls) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = text;
+    if (cls) el.className = cls;
+}
+
+var _httpOk = null;
+var _wssOk = null;
+function updateModeCell() {
+    if (_wssOk === true) {
+        setCell("tbl-mode", "WSS Bridge", "success");
+        setCell("tbl-mode-exp", "Fastest, lowest overhead", "");
+    } else if (_httpOk === true) {
+        setCell("tbl-mode", "HTTP Proxy", "success");
+        setCell("tbl-mode-exp", "Works via mini_proxy fallback", "");
+    } else if (_httpOk === false && _wssOk === false) {
+        setCell("tbl-mode", "Unsupported", "error");
+        setCell("tbl-mode-exp", "Neither HTTP nor WSS succeeded", "");
+    }
+}
+
+function appendTestLog(html) {
+    var el = document.getElementById("asyncTestLog");
+    if (el) { el.innerHTML += html; }
+}
+
+window.onerror = function(msg, url, line) {
+    appendTestLog("<span class='error'>JS Error:</span><br>" + msg + " (line " + line + ")<br>");
+};
+
+var testUrl = base_url + "/legacy_job?u=revox&i=" + encodeURIComponent(navigator.userAgent) + "&nocache=";
+var t0 = new Date().getTime();
+var test1Done = false;
+var test1Timer = setTimeout(function() {
+    if (!test1Done) {
+        _httpOk = false;
+        setCell("tbl-http", "Timed out", "error");
+        setCell("tbl-http-exp", "Iframe/XHR callback never fired", "");
+        updateModeCell();
+        appendTestLog("<span class='error'>HTTP get test:</span><br>Timed out after 10s (iframe/XHR callback never fired)<br>");
+    }
+}, 10000);
+
+testWebSocket();
+
+try {
+httpGet(testUrl + t0, function(err1, res1, status1) {
+    test1Done = true;
+    clearTimeout(test1Timer);
+    var ping1 = new Date().getTime() - t0;
+    if (err1) {
+        appendTestLog("<span class='error'>HTTP get test:</span><br>" + err1 + "<br>");
+    } else {
+        appendTestLog("<span class='success'>HTTP get test (no parse, " + ping1 + "ms):</span><br>" + (status1 || 200) + " " + res1 + "<br>");
+    }
+
+    var t1 = new Date().getTime();
+    httpGet(testUrl + t1, function(err2, res2) {
+        var ping2 = new Date().getTime() - t1;
+        if (err2) {
+            appendTestLog("<span class='error'>HTTP get test:</span><br>" + err2 + "<br>");
+            _httpOk = false;
+            setCell("tbl-http", "Failed", "error");
+            setCell("tbl-http-exp", "HTTP job fetch failed", "");
+        } else {
+            appendTestLog("<span class='success'>HTTP get test (" + ping2 + "ms):</span><br>" + res2 + "<br>");
+            appendTestLog("<span class='success'>HTTP get test (parsed):</span><br>" + res2.split(",")[0] + "<br>");
+            _httpOk = true;
+            setCell("tbl-http", "OK (" + ping2 + "ms)", "success");
+            setCell("tbl-http-exp", hasXHR() ? "XHR works" : "Iframe fallback works", "");
+        }
+        updateModeCell();
+        appendTestLog("<span class='success'>JavaScript test ended.</span><br>");
+    });
+});
+} catch (httpEx) {
+    test1Done = true;
+    clearTimeout(test1Timer);
+    _httpOk = false;
+    setCell("tbl-http", "Error", "error");
+    setCell("tbl-http-exp", String(httpEx), "");
+    updateModeCell();
+    appendTestLog("<span class='error'>HTTP get exception:</span><br>" + httpEx + "<br>");
+}
+
+function testWebSocket() {
+    if (typeof WebSocket === "undefined") {
+        appendTestLog("<span class='info'>WebSocket test:</span><br>Not supported in this browser<br>");
+        _wssOk = false;
+        setCell("tbl-wss", "Unsupported", "info");
+        setCell("tbl-wss-exp", "Will use HTTP fallback", "");
+        updateModeCell();
+        return;
+    }
+    var wsT0 = new Date().getTime();
+    var wsDone = false;
+    var ws;
+    var wsTimer = setTimeout(function() {
+        if (!wsDone) {
+            wsDone = true;
+            try { if (ws) ws.close(); } catch (e) {}
+            appendTestLog("<span class='error'>WebSocket test:</span><br>Timed out after 6s<br>");
+        }
+    }, 6000);
+    try {
+        ws = new WebSocket("wss://server.duinocoin.com/ws");
+    } catch (e) {
+        wsDone = true;
+        clearTimeout(wsTimer);
+        appendTestLog("<span class='error'>WebSocket test:</span><br>" + e + "<br>");
+        return;
+    }
+    ws.onopen = function() {
+        ws.send("JOB,revox,LOW,None");
+    };
+    ws.onmessage = function(ev) {
+        if (wsDone) return;
+        var msg = (ev.data || "").trim();
+        if (msg) {
+            wsDone = true;
+            clearTimeout(wsTimer);
+            var ping = new Date().getTime() - wsT0;
+            appendTestLog("<span class='success'>WebSocket test (" + ping + "ms):</span><br>OK (" + msg + ")<br>");
+            _wssOk = true;
+            setCell("tbl-wss", "OK (" + ping + "ms)", "success");
+            setCell("tbl-wss-exp", "WSS bridge supported", "");
+            updateModeCell();
+            try { ws.close(); } catch (e) {}
+        }
+    };
+    ws.onerror = function() {
+        if (wsDone) return;
+        wsDone = true;
+        clearTimeout(wsTimer);
+        appendTestLog("<span class='error'>WebSocket test:</span><br>Connection error (TLS/WSS blocked or unsupported)<br>");
+        _wssOk = false;
+        setCell("tbl-wss", "Failed", "error");
+        setCell("tbl-wss-exp", "Will fall back to HTTP", "");
+        updateModeCell();
+    };
+    ws.onclose = function(ev) {
+        if (wsDone) return;
+        wsDone = true;
+        clearTimeout(wsTimer);
+        var why = ev ? (" (code " + ev.code + (ev.reason ? ": " + ev.reason : "") + ")") : "";
+        appendTestLog("<span class='error'>WebSocket test:</span><br>Closed before receiving job" + why + "<br>");
+        _wssOk = false;
+        setCell("tbl-wss", "Closed", "error");
+        setCell("tbl-wss-exp", "Will fall back to HTTP", "");
+        updateModeCell();
+    };
+}
+</script>
+
+</html>
