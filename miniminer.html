@@ -1,7 +1,7 @@
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
 <html>
 <head>
-    <title>Duino-Coin Mini Miner 5.3</title>
+    <title>Duino-Coin Mini Miner 5.4</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/x-icon" href="/assets/miniminer.ico">
     <link rel="shortcut icon" type="image/x-icon" href="/assets/miniminer.ico">
@@ -175,7 +175,7 @@
 </head>
 <body>
     <h1 class="heading">Duino-Coin</h1>
-    <h2 class="heading">Mini Miner <small>5.3</small></h2>
+    <h2 class="heading">Mini Miner <small>5.4</small></h2>
     <p class="heading">
         A web miner for devices with limited functionality<br>
         <small>(Compliant with HTML4.01, ES3, CSS2 back to 1999!)</small><br>
@@ -320,6 +320,10 @@
     <div id="sec-changelog">
     <h3 class="heading">Changelog</h3>
     <dl>
+        <dt><b>5.4</b></dt>
+        <dd>&bull; SHA-1 mining core upgraded (pure ES3): prefix midstate (skip rounds 0&ndash;9), round-76 early-exit filter, incremental XOR schedule deltas, 5-round unrolling, and automatic Int32Array acceleration when available</dd>
+        <dd>&bull; Fixed 0 H/s submission on sub-millisecond shares</dd>
+
         <dt><b>5.1</b></dt>
         <dd>&bull; Pipeline optimized: adaptive time-check interval, zero inter-chunk delay (~100% duty cycle), cached function reference</dd>
         <dd>&bull; ~30% faster than 5.0, ~4x faster than 4.5</dd>
@@ -516,6 +520,76 @@
                 ];
             }
 
+            // ES3-safe Int32Array helper: uses typed arrays on 2011+ browsers
+            // and falls back to plain ES3 Arrays on 1999-2010 devices.
+            var hasInt32 = (typeof Int32Array !== "undefined");
+            function makeInt32(n) {
+                if (hasInt32) { return new Int32Array(n); }
+                var a = new Array(n);
+                for (var i = 0; i < n; i++) { a[i] = 0; }
+                return a;
+            }
+
+            // Lazy-initialized XOR schedule deltas for W[10..75] (GF(2) linearity).
+            // Only digit positions actually reached are allocated (saves RAM on
+            // low-memory retro devices).
+            var INC_DI = [0, 1, 0, 2, 0, 1, 0, 3, 0, 4];
+            var DVALS = [1, 3, 7, 15, 9];
+            var deltaCache = [];
+
+            function getDeltasForPos(pos) {
+                var row = deltaCache[pos];
+                if (row) { return row; }
+                row = new Array(5);
+                var wordIdx = 10 + (pos >> 2);
+                var shift = (3 - (pos & 3)) * 8;
+                var w = makeInt32(76);
+                var di, t, x, mask;
+                for (di = 0; di < 5; di++) {
+                    for (t = 0; t < 16; t++) { w[t] = 0; }
+                    w[wordIdx] = DVALS[di] << shift;
+                    for (t = 16; t < 76; t++) {
+                        x = w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16];
+                        w[t] = (x << 1) | (x >>> 31);
+                    }
+                    mask = makeInt32(76);
+                    for (t = 10; t < 76; t++) { mask[t] = w[t]; }
+                    row[di] = mask;
+                }
+                deltaCache[pos] = row;
+                return row;
+            }
+
+            function writeDigitsArr(digits, num) {
+                if (num < 10) { digits[0] = 48 + num; return 1; }
+                var len = 0, n = num, i, j, tmp;
+                while (n > 0) {
+                    digits[len++] = 48 + (n % 10);
+                    n = (n / 10) | 0;
+                }
+                for (i = 0, j = len - 1; i < j; i++, j--) {
+                    tmp = digits[i]; digits[i] = digits[j]; digits[j] = tmp;
+                }
+                return len;
+            }
+
+            function rebuildFastSchedule(w, digits, len, suffix) {
+                var i, t, x;
+                for (i = 0; i < len; i++) { suffix[i] = digits[i]; }
+                suffix[len] = 0x80;
+                for (i = len + 1; i < 12; i++) { suffix[i] = 0; }
+                w[10] = (suffix[0] << 24) | (suffix[1] << 16) | (suffix[2] << 8) | suffix[3];
+                w[11] = (suffix[4] << 24) | (suffix[5] << 16) | (suffix[6] << 8) | suffix[7];
+                w[12] = (suffix[8] << 24) | (suffix[9] << 16) | (suffix[10] << 8) | suffix[11];
+                w[13] = 0;
+                w[14] = 0;
+                w[15] = (40 + len) << 3;
+                for (t = 16; t < 76; t++) {
+                    x = w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16];
+                    w[t] = (x << 1) | (x >>> 31);
+                }
+            }
+
             return {
                 // Standard SHA-1 hex digest
                 sha1: function(s) {
@@ -560,29 +634,165 @@
                     return binaryToRaw(sha1Binary(combined, totalBytes * 8));
                 },
 
-                // Prepare a mining context with pre-allocated arrays.
-                // Eliminates ALL per-hash allocations: block, w, result, and
-                // the expected hash is parsed into 5 signed words once per job.
+                // Prepare a mining context with pre-allocated arrays + prefix midstate.
+                // Precomputes W[0..9], rounds 0–9 state, and round-76 early-exit target
+                // once per job (100% ES3 compatible).
                 prepareMiningContext: function(blockHash, expectedHashHex) {
                     var pw = rawToBinary(blockHash);
                     var pwLen = pw.length;
                     var block = new Array(16);
-
-                    // Copy prefix words into block once — sha1Binary only modifies
-                    // the padding word and the length word (words >= pwLen),
-                    // so the prefix words survive across hashes.
+                    var ew = hexToWords(expectedHashHex);
+                    var w = makeInt32(80);
                     var i;
                     for (i = 0; i < pwLen; i++) { block[i] = pw[i]; }
                     for (; i < 16; i++) { block[i] = 0; }
+
+                    var fast = (blockHash.length === 40);
+                    var r0 = 0, r1 = 0, r2 = 0, r3 = 0, r4 = 0;
+                    var t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, reqA76 = 0;
+
+                    if (fast) {
+                        for (i = 0; i < 10; i++) { w[i] = block[i] | 0; }
+                        var a = 1732584193, b = -271733879, c = -1732584194, d = 271733878, e = -1009589776, tmp;
+                        for (i = 0; i < 10; i++) {
+                            tmp = (((a << 5) | (a >>> 27)) + (d ^ (b & (c ^ d))) + e + 1518500249 + w[i]) | 0;
+                            e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = tmp;
+                        }
+                        r0 = a; r1 = b; r2 = c; r3 = d; r4 = e;
+                        t0 = (ew[0] - 1732584193) | 0;
+                        t1 = (ew[1] - (-271733879)) | 0;
+                        t2 = (ew[2] - (-1732584194)) | 0;
+                        t3 = (ew[3] - 271733878) | 0;
+                        t4 = (ew[4] - (-1009589776)) | 0;
+                        reqA76 = (t4 << 2) | (t4 >>> 30);
+                    }
 
                     return {
                         prefixLen: blockHash.length,
                         pwLen: pwLen,
                         block: block,
-                        w: new Array(80),
+                        w: w,
                         result: new Array(5),
-                        expectedWords: hexToWords(expectedHashHex)
+                        expectedWords: ew,
+                        fast: fast,
+                        r0: r0, r1: r1, r2: r2, r3: r3, r4: r4,
+                        t0: t0, t1: t1, t2: t2, t3: t3, t4: t4,
+                        reqA76: reqA76,
+                        digits: [0,0,0,0,0,0,0,0,0,0,0,0],
+                        suffix: [0,0,0,0,0,0,0,0,0,0,0,0],
+                        len: 0,
+                        nextNonce: -1
                     };
+                },
+
+                // Fast batched range search (ES3): mines [start, start + count) using
+                // prefix midstate, round-76 early-exit, incremental XOR schedule deltas,
+                // and 5-round unrolling. Returns matching nonce or -1.
+                mineRange: function(ctx, start, count) {
+                    if (count <= 0) { return -1; }
+                    if (!ctx.fast) {
+                        for (var k = 0; k < count; k++) {
+                            if (this.sha1miningCheckNum(ctx, start + k)) { return start + k; }
+                        }
+                        return -1;
+                    }
+
+                    var w = ctx.w;
+                    var digits = ctx.digits;
+                    var len = ctx.len;
+                    if (ctx.nextNonce !== start) {
+                        len = writeDigitsArr(digits, start);
+                        rebuildFastSchedule(w, digits, len, ctx.suffix);
+                        ctx.len = len;
+                    }
+
+                    var r0 = ctx.r0, r1 = ctx.r1, r2 = ctx.r2, r3 = ctx.r3, r4 = ctx.r4;
+                    var reqA76 = ctx.reqA76;
+                    var lastPos = len - 1;
+                    var lastRow = getDeltasForPos(lastPos);
+                    var i, t, a, b, c, d, e, x, pos, dv, mask;
+
+                    for (i = 0; i < count; i++) {
+                        a = r0; b = r1; c = r2; d = r3; e = r4;
+
+                        for (t = 10; t < 20; t += 5) {
+                            e = (e + ((a << 5) | (a >>> 27)) + (d ^ (b & (c ^ d))) + 1518500249 + w[t]) | 0; b = (b << 30) | (b >>> 2);
+                            d = (d + ((e << 5) | (e >>> 27)) + (c ^ (a & (b ^ c))) + 1518500249 + w[t + 1]) | 0; a = (a << 30) | (a >>> 2);
+                            c = (c + ((d << 5) | (d >>> 27)) + (b ^ (e & (a ^ b))) + 1518500249 + w[t + 2]) | 0; e = (e << 30) | (e >>> 2);
+                            b = (b + ((c << 5) | (c >>> 27)) + (a ^ (d & (e ^ a))) + 1518500249 + w[t + 3]) | 0; d = (d << 30) | (d >>> 2);
+                            a = (a + ((b << 5) | (b >>> 27)) + (e ^ (c & (d ^ e))) + 1518500249 + w[t + 4]) | 0; c = (c << 30) | (c >>> 2);
+                        }
+                        for (t = 20; t < 40; t += 5) {
+                            e = (e + ((a << 5) | (a >>> 27)) + (b ^ c ^ d) + 1859775393 + w[t]) | 0; b = (b << 30) | (b >>> 2);
+                            d = (d + ((e << 5) | (e >>> 27)) + (a ^ b ^ c) + 1859775393 + w[t + 1]) | 0; a = (a << 30) | (a >>> 2);
+                            c = (c + ((d << 5) | (d >>> 27)) + (e ^ a ^ b) + 1859775393 + w[t + 2]) | 0; e = (e << 30) | (e >>> 2);
+                            b = (b + ((c << 5) | (c >>> 27)) + (d ^ e ^ a) + 1859775393 + w[t + 3]) | 0; d = (d << 30) | (d >>> 2);
+                            a = (a + ((b << 5) | (b >>> 27)) + (c ^ d ^ e) + 1859775393 + w[t + 4]) | 0; c = (c << 30) | (c >>> 2);
+                        }
+                        for (t = 40; t < 60; t += 5) {
+                            e = (e + ((a << 5) | (a >>> 27)) + ((b & c) | (d & (b | c))) + (-1894007588) + w[t]) | 0; b = (b << 30) | (b >>> 2);
+                            d = (d + ((e << 5) | (e >>> 27)) + ((a & b) | (c & (a | b))) + (-1894007588) + w[t + 1]) | 0; a = (a << 30) | (a >>> 2);
+                            c = (c + ((d << 5) | (d >>> 27)) + ((e & a) | (b & (e | a))) + (-1894007588) + w[t + 2]) | 0; e = (e << 30) | (e >>> 2);
+                            b = (b + ((c << 5) | (c >>> 27)) + ((d & e) | (a & (d | e))) + (-1894007588) + w[t + 3]) | 0; d = (d << 30) | (d >>> 2);
+                            a = (a + ((b << 5) | (b >>> 27)) + ((c & d) | (e & (c | d))) + (-1894007588) + w[t + 4]) | 0; c = (c << 30) | (c >>> 2);
+                        }
+                        for (t = 60; t < 75; t += 5) {
+                            e = (e + ((a << 5) | (a >>> 27)) + (b ^ c ^ d) + (-899497514) + w[t]) | 0; b = (b << 30) | (b >>> 2);
+                            d = (d + ((e << 5) | (e >>> 27)) + (a ^ b ^ c) + (-899497514) + w[t + 1]) | 0; a = (a << 30) | (a >>> 2);
+                            c = (c + ((d << 5) | (d >>> 27)) + (e ^ a ^ b) + (-899497514) + w[t + 2]) | 0; e = (e << 30) | (e >>> 2);
+                            b = (b + ((c << 5) | (c >>> 27)) + (d ^ e ^ a) + (-899497514) + w[t + 3]) | 0; d = (d << 30) | (d >>> 2);
+                            a = (a + ((b << 5) | (b >>> 27)) + (c ^ d ^ e) + (-899497514) + w[t + 4]) | 0; c = (c << 30) | (c >>> 2);
+                        }
+                        e = (e + ((a << 5) | (a >>> 27)) + (b ^ c ^ d) + (-899497514) + w[75]) | 0; b = (b << 30) | (b >>> 2);
+
+                        if (e === reqA76) {
+                            for (t = 76; t < 80; t++) {
+                                x = w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16];
+                                w[t] = (x << 1) | (x >>> 31);
+                            }
+                            d = (d + ((e << 5) | (e >>> 27)) + (a ^ b ^ c) + (-899497514) + w[76]) | 0; a = (a << 30) | (a >>> 2);
+                            c = (c + ((d << 5) | (d >>> 27)) + (e ^ a ^ b) + (-899497514) + w[77]) | 0; e = (e << 30) | (e >>> 2);
+                            b = (b + ((c << 5) | (c >>> 27)) + (d ^ e ^ a) + (-899497514) + w[78]) | 0; d = (d << 30) | (d >>> 2);
+                            a = (a + ((b << 5) | (b >>> 27)) + (c ^ d ^ e) + (-899497514) + w[79]) | 0; c = (c << 30) | (c >>> 2);
+                            if (a === ctx.t0 && b === ctx.t1 && c === ctx.t2 && d === ctx.t3 && e === ctx.t4) {
+                                ctx.nextNonce = -1;
+                                return start + i;
+                            }
+                        }
+
+                        // Advance schedule to start + i + 1 (fast path: 90% only bump last digit)
+                        dv = digits[lastPos] - 48;
+                        if (dv < 9) {
+                            digits[lastPos] = 48 + dv + 1;
+                            mask = lastRow[INC_DI[dv]];
+                            for (t = 10; t < 76; t++) { w[t] ^= mask[t]; }
+                        } else {
+                            pos = lastPos;
+                            while (pos >= 0) {
+                                dv = digits[pos] - 48;
+                                mask = getDeltasForPos(pos)[INC_DI[dv]];
+                                if (dv < 9) {
+                                    digits[pos] = 48 + dv + 1;
+                                    for (t = 10; t < 76; t++) { w[t] ^= mask[t]; }
+                                    break;
+                                } else {
+                                    digits[pos] = 48;
+                                    for (t = 10; t < 76; t++) { w[t] ^= mask[t]; }
+                                    pos--;
+                                }
+                            }
+                            if (pos < 0) {
+                                len = writeDigitsArr(digits, start + i + 1);
+                                rebuildFastSchedule(w, digits, len, ctx.suffix);
+                                ctx.len = len;
+                                lastPos = len - 1;
+                                lastRow = getDeltasForPos(lastPos);
+                            }
+                        }
+                    }
+
+                    ctx.nextNonce = start + count;
+                    return -1;
                 },
 
                 // Mining check (string nonce): hashes (prefix + nonceStr) and
@@ -1221,36 +1431,38 @@
                 var result = 0;
                 var max_result = difficulty * 100 + 1;
                 var miningCtx = sha1.prepareMiningContext(last_block_hash, expected_hash);
-                var checkNum = sha1.sha1miningCheckNum;
 
                 function hashWssChunk() {
                     if (!miningActive) { try { ws.close(); } catch (e) {} return; }
-                    var chunkEnd = Math.min(result + checkInterval, max_result);
-                    for (; result < chunkEnd; result++) {
-                        if (checkNum(miningCtx, result)) {
-                            var endTime = new Date().getTime();
-                            var elapsed = (endTime - startTime) / 1000;
-                            if (elapsed <= 0) elapsed = 0.001;
-                            var sharetime = elapsed.toFixed(2);
-                            var curr_hr = result / elapsed;
-                            recentHashrates.push(curr_hr);
-                            if (recentHashrates.length > 5) recentHashrates.shift();
-                            var hsum = 0;
-                            for (var i = 0; i < recentHashrates.length; i++) hsum += recentHashrates[i];
-                            hashrate = hsum / recentHashrates.length;
-                            var ci = Math.floor(hashrate * 0.040);
-                            if (ci < 1) ci = 1;
-                            checkInterval = ci;
-                            document.getElementById("sharetime").innerHTML = sharetime;
-                            document.getElementById("difficulty").innerHTML = difficulty;
-                            ws.send(result + "," + hashrate.toFixed(2) + ",Official Mini Miner 5.3 WSS," + (typeof rigid !== "undefined" ? rigid : "None") + "," + chipId);
-                            return;
-                        }
+                    var batch = Math.min(checkInterval, max_result - result);
+                    var found = sha1.mineRange(miningCtx, result, batch);
+                    if (found >= 0) {
+                        result = found;
+                        var endTime = new Date().getTime();
+                        var elapsed = (endTime - startTime) / 1000;
+                        if (elapsed <= 0) elapsed = 0.001;
+                        var sharetime = elapsed.toFixed(2);
+                        var curr_hr = (result + 1) / elapsed;
+                        recentHashrates.push(curr_hr);
+                        if (recentHashrates.length > 5) recentHashrates.shift();
+                        var hsum = 0;
+                        for (var i = 0; i < recentHashrates.length; i++) hsum += recentHashrates[i];
+                        hashrate = hsum / recentHashrates.length;
+                        var ci = Math.floor(hashrate * 0.040);
+                        if (ci < 1) ci = 1;
+                        checkInterval = ci;
+                        document.getElementById("sharetime").innerHTML = sharetime;
+                        document.getElementById("difficulty").innerHTML = difficulty;
+                        ws.send(result + "," + hashrate.toFixed(2) + ",Official Mini Miner 5.4 WSS," + (typeof rigid !== "undefined" ? rigid : "None") + "," + chipId);
+                        return;
                     }
+                    result += batch;
                     if (result < max_result) {
                         setTimeout(hashWssChunk, 0);
                     } else if (ws.readyState === 1) {
-                        ws.send("JOB," + username + ",LOW," + key);
+                        var u = (username && username.value !== undefined) ? username.value : username;
+                        var k = (key && key.value !== undefined) ? key.value : key;
+                        ws.send("JOB," + u + ",LOW," + k);
                     }
                 }
                 setTimeout(hashWssChunk, 0);
@@ -1300,29 +1512,18 @@
 
                     var chunkStartTime = new Date().getTime();
                     var found = false;
-                    // Adaptive interval: check every ~40ms worth of hashes
-                    // (minimum 1). On fast devices this eliminates thousands
-                    // of Date.getTime() calls per chunk.
-                    var checkCounter = checkInterval;
-                    // Cache function reference — avoids property lookup per hash
-                    var checkNum = sha1.sha1miningCheckNum;
 
                     while (result < max_result) {
-                        // Numeric nonce + integer comparison: no string
-                        // allocation per hash, 5 word compares vs expected
-                        if (checkNum(miningCtx, result)) {
+                        var batch = Math.min(checkInterval, max_result - result);
+                        var hit = sha1.mineRange(miningCtx, result, batch);
+                        if (hit >= 0) {
+                            result = hit;
                             found = true;
                             break;
                         }
-
-                        result++;
-
-                        checkCounter--;
-                        if (checkCounter === 0) {
-                            checkCounter = checkInterval;
-                            if (new Date().getTime() - chunkStartTime > 40) {
-                                break;
-                            }
+                        result += batch;
+                        if (new Date().getTime() - chunkStartTime > 40) {
+                            break;
                         }
                     }
 
@@ -1335,7 +1536,7 @@
                             timeDiff = 0.001;
                         }
 
-                        var current_hashrate = (result / timeDiff);
+                        var current_hashrate = ((result + 1) / timeDiff);
                         recentHashrates.push(current_hashrate);
 
                         if (recentHashrates.length > 5) {
@@ -1363,7 +1564,7 @@
                             "/legacy_job?u=" + encodeURIComponent(username) +
                             "&r=" + result +
                             "&k=" + encodeURIComponent(key) +
-                            "&s=" + encodeURIComponent("Official Mini Miner 5.3 HTTP") +
+                            "&s=" + encodeURIComponent("Official Mini Miner 5.4 HTTP") +
                             "&j=" + expected_hash +
                             "&i=" + ua +
                             "&h=" + hashrate +
